@@ -8,7 +8,21 @@
 
 عندنا 3 Execution Modes:
 
-!image.png
+| Mode | الاسم | التنفيذ |
+| --- | --- | --- |
+| Mode 1 | Sequential Processing | البرنامج ينفّذ العمليات واحدة ورا التانية باستخدام Process واحدة. |
+| Mode 2 | Multi-Core Processing (Multiprocessing) | نقسم الـ Workload لأجزاء، وكل Process تنفّذ جزء على CPU Core. |
+| Mode 3 | Distributed Processing (Dask Distributed) | نوزّع الـ Tasks على مجموعة Workers عن طريق Dask Scheduler، وممكن الـ Workers يكونوا على أجهزة مختلفة. |
+
+```
+Mode 1:  Process 1
+
+Mode 2:  Worker 1   Worker 2   Worker 3
+
+Mode 3:  Dask Scheduler
+              ↓
+         Worker 1   Worker 2   Worker 3
+```
 
 # **2. المطلوب تنفيذه بالتفصيل**
 
@@ -302,11 +316,11 @@ Chunk Size
 
 **Screen 2 — Algorithm Selection**
 
-المستخدم يختار K-Means أو Graph Processing أو Monte Carlo.
+المستخدم يختار K-Means أو Graph Processing أو Monte Carlo، ويظهر له وصف مختصر للـ Algorithm المختار.
 
 **Screen 3 — Experiment Configuration**
 
-تحديد Dataset Size وWorkers وChunk Size وExecution Mode وباقي Parameters.
+تحديد Dataset Size وWorkers وChunk Size وExecution Mode وباقي Parameters، ومنها Number of Clusters (أو Parameters خاصة بالـ Algorithm)، وNumber of Repetitions، وRandom Seed.
 
 **Screen 4 — Execution Monitoring**
 
@@ -375,15 +389,23 @@ $$
 
 **Multiprocessing:** تشغيل Tasks على أكتر من Process.
 
-**Streamlit:** بناء Desktop GUI احترافية.
+**PySide6 (Qt):** بناء Desktop GUI احترافية. استخدمناه بدل Streamlit لأن المطلوب Desktop Application فعلاً، ولأن Streamlit تطبيق ويب بيعيد تشغيل السكريبت مع كل تفاعل، وده بيصعّب Start/Stop والمراقبة اللحظية وشرط إن الـ GUI تفضل Responsive.
 
 **NumPy:** ال Numerical Operations وArray Processing.
 
 **psutil:** ال CPU وRAM Monitoring.
 
-**Plotly:** ال Interactive Charts وPerformance Visualization.
+**Matplotlib:** رسم الـ Charts وPerformance Visualization، وبتتدمج جوه واجهة PySide6.
 
 **Pandas:** تنظيم النتائج وتصدير CSV.
+
+**ReportLab:** توليد PDF Performance Report (مطلوب في Screen 6).
+
+**Scikit-learn وNetworkX:** للتحقق من صحة النتائج فقط (K-Means والـ Graph Algorithms). مش بنستخدمهم في تنفيذ الـ Main Algorithms.
+
+**pytest:** الـ Testing.
+
+**الإصدار:** Python 3.14، والمكتبات ومعاها النسخ في `requirements.txt`.
 
 ---
 
@@ -393,9 +415,11 @@ $$
 
 Distributed_Project/
 │
-├── app.py                    # Streamlit application
+├── main.py                   # PySide6 desktop application entry point
 ├── requirements.txt
-├── README.md
+├── Readme.md
+│
+├── gui/                      # Screens 1-6 (PySide6)
 │
 ├── algorithms/
 │   ├── kmeans.py
@@ -435,6 +459,43 @@ Distributed_Project/
     ├── test_graph.py
     └── test_monte_carlo.py
 ```
+
+---
+
+# **تجهيز البيئة (Setup)**
+
+كل الفريق لازم يشتغل على نفس إصدار Python (3.14) ونفس نسخ المكتبات.
+
+**Windows (PowerShell):**
+
+```
+py -3.14 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+**macOS / Linux:**
+
+```
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+**التأكد إن التثبيت شغال:**
+
+```
+python --version
+python -c "import numpy, pandas, dask, distributed, psutil, matplotlib, PySide6; print('OK')"
+```
+
+**ملاحظات:**
+
+- فولدر `.venv` مش بيترفع على Git.
+- أي مكتبة جديدة تتضاف في `requirements.txt` بنسختها، وتتبلّغ للفريق.
+- على Windows لازم أي كود بيستخدم Multiprocessing أو Dask يكون جوه `if __name__ == "__main__":`.
 
 ---
 
