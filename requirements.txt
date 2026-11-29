@@ -1,10 +1,23 @@
+# Python 3.14
+# Install: pip install -r requirements.txt
+# All versions below were checked to have ready-made wheels for Python 3.14.
+
+# --- Core computation ---
 numpy==2.5.5
 pandas==3.1.1
-dask[distributed]==2026.11.0
-networkx==3.7              
-scikit-learn==1.9.1          
+dask[distributed]==2026.11.0   # Mode 3: Dask Distributed
+networkx==3.7                  # validation only (compare our BFS / Shortest Path / PageRank results)
+scikit-learn==1.9.1            # validation only (K-Means must be written manually)
+
+# --- Monitoring ---
 psutil==7.2.2
+
+# --- GUI and charts (desktop app) ---
 PySide6-Essentials==6.12.0
 matplotlib==3.11.2
-reportlab==5.1.2             # PDF
+
+# --- Reports ---
+reportlab==5.1.2               # PDF performance report
+
+# --- Testing ---
 pytest==9.2.0

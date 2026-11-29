@@ -1,2 +1,11 @@
 .venv/
-
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+.idea/
+.vscode/
+.DS_Store
+dask-worker-space/
+results/*
+!results/.gitkeep
