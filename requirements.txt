@@ -23,4 +23,4 @@ reportlab==5.1.2               # PDF performance report
 pytest==9.2.0
 
 #---DashBoard For Dask_demo---#
-bokeh==< 3.10.2>
+bokeh==3.10.2
