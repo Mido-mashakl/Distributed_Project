@@ -85,9 +85,11 @@ Mode 3:  Dask Scheduler
 - Memory Consumption.
 - Task Distribution.
 
-# **الـ Three Computational Problems**
+# **الـ Two Computational Problems**
 
-دي أهم نقطة في المشروع: مطلوب تنفيذ 3 أنواع من الـ Computational Problems.
+دي أهم نقطة في المشروع: مطلوب تنفيذ نوعين من الـ Computational Problems.
+
+> **ملحوظة:** مشكلة Graph Processing اتشالت من نطاق المشروع، فالمطلوب دلوقتي K-Means وMonte Carlo بس.
 
 ## **Problem 1: Large-Scale K-Means Clustering**
 
@@ -120,45 +122,7 @@ Mode 3:  Dask Scheduler
 - نقارن Execution Time وClustering Quality.
 - نقارن عدد Iterations للوصول إلى Convergence.
 
-## **Problem 2: Large-Scale Graph Processing**
-
-هنا بنتعامل مع Graph، والـ Graph عبارة عن Nodes مرتبطة ببعض عن طريق Edges.
-
-مثلاً:
-
-- Social Network: الأشخاص Nodes والـ Friendships Edges.
-- Transportation Network: المدن Nodes والطرق Edges.
-- Communication Network: الأجهزة Nodes والاتصالات Edges.
-
-مطلوب نعمل 4 Algorithms:
-
-| Algorithm | وظيفته |
-| --- | --- |
-| BFS | يزور الـ Nodes بطريقة Breadth-First |
-| Shortest Path | يجيب أقصر مسار بين Nodes |
-| PageRank | يحدد أهمية الـ Nodes |
-| Degree Centrality | يحسب عدد الاتصالات لكل Node |
-
-هننفّذهم Sequential وMultiprocessing وDask Distributed.
-
-وفي الـ Parallel Processing مطلوب مثلاً:
-
-- نوزع Independent Source-Node Searches.
-- نوزع PageRank Computations.
-- نجمع Partial Calculations.
-- نعمل Synchronization لما الـ Algorithm يحتاج تحديثات متكررة.
-
-**التجارب المطلوبة:**
-
-- Graphs بأعداد Nodes وEdges مختلفة.
-- مقارنة Execution Time.
-- دراسة تأثير Graph Density.
-- قياس Communication Overhead.
-- تحليل صعوبة Parallelizing Algorithms اللي فيها Dependencies.
-
-نقطة مهمة: مش كل Graph Algorithm سهل يتقسم. مثلاً BFS فيه اعتماد بين مستويات البحث، وPageRank فيه Iterations بتعتمد على نتائج الـ Iteration السابقة. ودي من الحاجات اللي المشروع عايزكم تدرسوها عملياً.
-
-## **Problem 3: Large-Scale Monte Carlo Simulation**
+## **Problem 2: Large-Scale Monte Carlo Simulation**
 
 ده Simulation Engine بيحاكي سيناريوهات مالية كتير علشان يقدّر المخاطر المحتملة على Investment Portfolio.
 
@@ -316,7 +280,7 @@ Chunk Size
 
 **Screen 2 — Algorithm Selection**
 
-المستخدم يختار K-Means أو Graph Processing أو Monte Carlo، ويظهر له وصف مختصر للـ Algorithm المختار.
+المستخدم يختار K-Means أو Monte Carlo، ويظهر له وصف مختصر للـ Algorithm المختار.
 
 **Screen 3 — Experiment Configuration**
 
@@ -401,7 +365,7 @@ $$
 
 **ReportLab:** توليد PDF Performance Report (مطلوب في Screen 6).
 
-**Scikit-learn وNetworkX:** للتحقق من صحة النتائج فقط (K-Means والـ Graph Algorithms). مش بنستخدمهم في تنفيذ الـ Main Algorithms.
+**Scikit-learn:** للتحقق من صحة نتائج K-Means فقط. مش بنستخدمه في تنفيذ الـ Main Algorithm.
 
 **pytest:** الـ Testing.
 
@@ -419,22 +383,27 @@ Distributed_Project/
 ├── requirements.txt
 ├── Readme.md
 │
+├── core/                     # الأساس المشترك
+│   ├── factory.py            # make_engine(mode, workers, scheduling)
+│   └── ...                   # interface و experiment config و history
+│
 ├── gui/                      # Screens 1-6 (PySide6)
 │
 ├── algorithms/
 │   ├── kmeans.py
-│   ├── graph.py
 │   └── monte_carlo.py
 │
-├── execution/
+├── execution/                # الـ Modes الثلاثة
+│   ├── base.py               # Engine: العقد المشترك (map, last_stats, TaskError)
 │   ├── sequential.py
 │   ├── multiprocessing_engine.py
 │   └── dask_engine.py
 │
-├── distributed/
-│   ├── scheduler.py
+├── scheduling/               # مش اسمه distributed/ (اسم مكتبة Dask، وهيغطي عليها)
+│   ├── scheduler.py          # static / dynamic
 │   ├── load_balancer.py
-│   └── fault_tolerance.py
+│   ├── fault_tolerance.py
+│   └── failure_monitor.py
 │
 ├── monitoring/
 │   ├── system_monitor.py
@@ -445,19 +414,18 @@ Distributed_Project/
 │   └── reports.py
 │
 ├── data/
+│   ├── generators.py         # مولّدات الداتا بالـ seed
 │   └── datasets/
 │
-├── results/
+├── experiments/              # سكريبتات التجارب الكاملة
+├── examples/
+├── results/                  # مخرجات التجارب (متتجاهلة في Git)
 │
 ├── notebooks/
 │   ├── kmeans_experiments.ipynb
-│   ├── graph_experiments.ipynb
 │   └── monte_carlo_experiments.ipynb
 │
 └── tests/
-    ├── test_kmeans.py
-    ├── test_graph.py
-    └── test_monte_carlo.py
 ```
 
 ---
@@ -522,12 +490,10 @@ python -c "import numpy, pandas, dask, distributed, psutil, matplotlib, PySide6;
     - تقسيم الـ Workload.
     - تنفيذ Modes الثلاثة.
     - حساب VaR وProbability of Loss.
-4. **Day 4 — Graph Processing**
-    - BFS.
-    - Shortest Path.
-    - PageRank.
-    - Degree Centrality.
-    - تنفيذ Parallel Approaches.
+4. **Day 4 — Algorithms Integration**
+    - توصيل K-Means وMonte Carlo بـ `run(mode, config)` والـ Engines (`make_engine`).
+    - التأكد إن النتيجة متطابقة في الـ Modes الثلاثة.
+    - اختبار صحة النتائج.
 5. **Day 5 — Advanced Distributed Features**
     - Static وDynamic Scheduling.
     - Load Balancing.
@@ -561,15 +527,15 @@ python -c "import numpy, pandas, dask, distributed, psutil, matplotlib, PySide6;
 
 ## **تقسيم الفريق**
 
-| Member | Responsibility |
-| --- | --- |
-| 1 | K-Means Algorithms |
-| 2 | Graph Processing |
-| 3 | Monte Carlo Simulation + Visualization |
-| 4 | Dask Engine + Scheduling + Fault Tolerance |
-| 5 | GUI + Integration |
-| 6 | Monitoring + Load Balancing + Chunck-Size |
-| 7 | Core Architecture + Report |
+| Member | الاسم | Responsibility |
+| --- | --- | --- |
+| 1 | بيتر | K-Means Algorithm |
+| 2 | إيهاب | Monte Carlo Simulation |
+| 3 | مراد | Visualization + Load Balancing |
+| 4 | زياد | Dask Engine + Scheduling + Fault Tolerance |
+| 5 | رمضان | GUI + Integration |
+| 6 | أدهم | Monitoring + Chunk-Size |
+| 7 | الليدر | Core Architecture + Report |
 
 ---
 
