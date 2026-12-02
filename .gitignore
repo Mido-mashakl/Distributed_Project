@@ -9,3 +9,4 @@ __pycache__/
 dask-worker-space/
 results/*
 !results/.gitkeep
+data/datasets/household_power_consumption.csv
