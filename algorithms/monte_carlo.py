@@ -1,5 +1,7 @@
 from __future__ import annotations
+import time
 import numpy as np
+from core.factory import make_engine
 from data.generators import chunk_seeds, split_sizes
 
 
@@ -255,5 +257,151 @@ def aggregate_results(
 
 
 
+# ---------------------------------------------------------------------------
+# run(mode, config): the entry point used by the GUI, the experiments and the tests
+# ---------------------------------------------------------------------------
+
+DEFAULT_CONFIG = {
+    # --- experiment ---
+    "n_simulations": 1_000_000,
+    "chunk_size": 10_000,         # simulations per task
+    "seed": 42,
+    "workers": 4,                 # ignored by "sequential"
+    "scheduling": "dynamic",      # "dynamic" | "static" (ignored by "sequential")
+    "warmup": True,               # start the pool/cluster before timing (see run())
+    "return_values": False,       # True: also return every final portfolio value
+    # --- portfolio: stocks, bonds, gold ---
+    "initial_capital": 100_000.0,
+    "weights": [0.5, 0.3, 0.2],
+    "expected_returns": [0.10, 0.04, 0.06],   # per year
+    "volatilities": [0.20, 0.07, 0.15],       # per year
+    "correlation_matrix": [
+        [1.0, 0.2, 0.1],
+        [0.2, 1.0, 0.3],
+        [0.1, 0.3, 1.0],
+    ],
+    "years": 1.0,
+    # --- risk statistics ---
+    "confidence_level": 0.95,
+    "worst_fraction": 0.01,
+}
 
 
+def _warmup(chunk):
+    """Tiny task used to start the workers before the timed run."""
+    return chunk
+
+
+def build_config(config: dict | None = None) -> dict:
+    """DEFAULT_CONFIG updated with `config`. Unknown keys are an error, so a
+    typo such as "n_simulation" is caught instead of silently ignored."""
+    config = dict(config or {})
+    unknown = set(config) - set(DEFAULT_CONFIG)
+    if unknown:
+        raise ValueError(f"Unknown config key(s): {sorted(unknown)}.")
+    merged = {**DEFAULT_CONFIG, **config}
+
+    for key in ("n_simulations", "chunk_size"):
+        value = merged[key]
+        if isinstance(value, bool) or int(value) != value or value < 1:
+            raise ValueError(f"{key} must be a positive integer.")
+        merged[key] = int(value)
+    return merged
+
+
+def run(mode: str, config: dict | None = None) -> dict:
+    """Run the Monte Carlo experiment in one mode.
+
+    mode    "sequential" | "multiprocessing" | "dask"
+    config  see DEFAULT_CONFIG. Only the keys you want to change are needed.
+
+    Returns {"results": {...}, "metrics": {...}}
+
+    results  average_return, probability_of_loss, var_95, worst_1_percent_average_return
+             (key names follow confidence_level / worst_fraction) and n_simulations.
+             Identical in all three modes for the same config, because every
+             chunk has its own seed (see create_chunks).
+
+    metrics  mode, workers, scheduling, chunk_size, n_chunks
+             startup_time    time to create the engine and, with warmup=True, to start its
+                             processes / Dask cluster. Not part of total_time. With
+                             warmup=False the pool of multiprocessing starts inside
+                             compute_time instead.
+             compute_time    time of the engine.map call (the part that is parallel)
+             combine_time    time to join the chunks and compute the statistics
+             total_time      compute_time + combine_time  (what to compare between modes)
+             tasks_total / tasks_done / tasks_failed
+             task_times      seconds of every task, in chunk order
+             worker_stats    [{"worker", "tasks", "busy_time"}] per worker
+             overhead_estimate  compute_time minus the ideal parallel time
+                             (sum of task times / workers). An estimate of the
+                             scheduling + communication cost, never below 0.
+    """
+    cfg = build_config(config)
+    mode_key = str(mode).strip().lower()
+
+    chunks = create_chunks(cfg["n_simulations"], cfg["chunk_size"], cfg["seed"])
+    portfolio = {
+        "initial_capital": cfg["initial_capital"],
+        "weights": np.asarray(cfg["weights"], dtype=float),
+        "expected_returns": np.asarray(cfg["expected_returns"], dtype=float),
+        "volatilities": np.asarray(cfg["volatilities"], dtype=float),
+        "correlation_matrix": np.asarray(cfg["correlation_matrix"], dtype=float),
+        "years": cfg["years"],
+    }
+
+    t_startup = time.perf_counter()
+    with make_engine(mode_key, workers=cfg["workers"], scheduling=cfg["scheduling"]) as engine:
+        # Starting processes or a Dask cluster takes seconds. Doing it before the
+        # timed run keeps that fixed cost out of the comparison between modes.
+        if cfg["warmup"]:
+            engine.map(_warmup, list(range(max(1, engine.workers))))
+        startup_time = time.perf_counter() - t_startup
+
+        partials = engine.map(simulate_chunk, chunks, **portfolio)
+        stats = engine.last_stats
+        workers_used = engine.workers
+
+    compute_time = stats["wall_time"]
+
+    t0 = time.perf_counter()
+    final_values = np.concatenate(partials)
+    results = aggregate_results(
+        final_values,
+        cfg["initial_capital"],
+        confidence_level=cfg["confidence_level"],
+        worst_fraction=cfg["worst_fraction"],
+    )
+    results["n_simulations"] = int(len(final_values))
+    combine_time = time.perf_counter() - t0
+
+    task_times = [t["seconds"] for t in stats["tasks"]]
+    per_worker: dict[str, dict] = {}
+    for t in stats["tasks"]:
+        w = per_worker.setdefault(str(t["worker"]), {"worker": str(t["worker"]), "tasks": 0, "busy_time": 0.0})
+        w["tasks"] += 1
+        w["busy_time"] += t["seconds"]
+
+    ideal_time = sum(task_times) / workers_used
+    metrics = {
+        "mode": mode_key,
+        "workers": workers_used,
+        "scheduling": cfg["scheduling"] if mode_key != "sequential" else None,
+        "chunk_size": cfg["chunk_size"],
+        "n_chunks": len(chunks),
+        "startup_time": startup_time,
+        "compute_time": compute_time,
+        "combine_time": combine_time,
+        "total_time": compute_time + combine_time,
+        "tasks_total": stats["tasks_total"],
+        "tasks_done": stats["tasks_done"],
+        "tasks_failed": stats["tasks_failed"],
+        "task_times": task_times,
+        "worker_stats": list(per_worker.values()),
+        "overhead_estimate": max(0.0, compute_time - ideal_time),
+    }
+
+    output = {"results": results, "metrics": metrics}
+    if cfg["return_values"]:
+        output["final_values"] = final_values
+    return output
