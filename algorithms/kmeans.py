@@ -1,10 +1,9 @@
+import gzip
 import time
-import itertools
-import multiprocessing as mp
 import numpy as np
 import pandas as pd
-from dask.distributed import Client, LocalCluster
-from sklearn.cluster import KMeans
+from core.factory import make_engine
+from data.generators import generate_kmeans, DEFAULT_SEED
 
 
 def assign_chunk(chunk, centers):
@@ -21,80 +20,80 @@ def assign_chunk(chunk, centers):
     return sums, counts, d[np.arange(len(chunk)), labels].sum()
 
 
-def init_worker(chunks):
-    global _chunks
-    _chunks = chunks
+def run(mode, config):
+    """K-Means in any mode. Only "k" is required.
+
+    Data (first match wins):
+      "points"   ready numpy array (n, dims), used as is
+      "dataset"  path to a CSV / .csv.gz: separator auto-detected (; or ,), '?' = missing,
+                 non-numeric columns (Date, Time...) dropped, incomplete rows dropped, columns standardized
+      otherwise  synthetic blobs from generate_kmeans (dims, seed)
+    Other keys: n (subsample size), workers, scheduling, chunk_size, max_iter, tol, seed
+    """
+    k = config["k"]
+    seed = config.get("seed", DEFAULT_SEED)
+    n = config.get("n")
+    chunk_size = config.get("chunk_size", 10_000)
+    max_iter = config.get("max_iter", 100)
+    tol = config.get("tol", 1e-6)
+
+    if config.get("points") is not None:
+        X = np.asarray(config["points"], dtype=np.float64)
+    elif config.get("dataset"):
+        path = str(config["dataset"])
+        with (gzip.open(path, "rt") if path.endswith(".gz") else open(path)) as f:
+            sep = ";" if ";" in f.readline() else ","
+        df = pd.read_csv(path, sep=sep, na_values="?")
+        X = df.select_dtypes("number").dropna().to_numpy(dtype=np.float64)
+        if X.shape[1] == 0 or len(X) == 0:
+            raise ValueError("The dataset has no complete numeric rows.")
+        std = X.std(axis=0)
+        std[std == 0] = 1.0  # constant column: avoid dividing by zero
+        X = (X - X.mean(axis=0)) / std
+    else:
+        X = generate_kmeans(n=n or 100_000, k=k, dims=config.get("dims", 2), seed=seed)
+
+    if n is not None and n < len(X) and config.get("points") is None:
+        X = X[np.random.default_rng(seed).choice(len(X), n, replace=False)]
+    if not 1 <= k <= len(X):
+        raise ValueError(f"k must be between 1 and the number of points ({len(X)}).")
+
+    init = X[np.random.default_rng(seed).choice(len(X), k, replace=False)]
+    chunks = [X[i:i + chunk_size] for i in range(0, len(X), chunk_size)]
+
+    with make_engine(mode, workers=config.get("workers"), scheduling=config.get("scheduling", "dynamic")) as engine:
+        engine.map(assign_chunk, chunks[:1], centers=init + 1.0)  # warm-up (different values, see note)
+        centers = init.copy()
+        iter_times, tasks_failed = [], 0
+        t0 = time.perf_counter()
+        for it in range(1, max_iter + 1):
+            partials = engine.map(assign_chunk, chunks, centers=centers)
+            iter_times.append(engine.last_stats["wall_time"])
+            tasks_failed += engine.last_stats["tasks_failed"]
+            sums = sum(p[0] for p in partials)
+            counts = sum(p[1] for p in partials)
+            inertia = sum(p[2] for p in partials)
+            new = centers.copy()
+            nz = counts > 0  # an empty cluster keeps its old center
+            new[nz] = sums[nz] / counts[nz][:, None]
+            shift = np.linalg.norm(new - centers, axis=1).max()
+            centers = new
+            if shift < tol:
+                break
+        total_time = time.perf_counter() - t0
+        workers = engine.workers
+
+    return {
+        "output": {"centers": centers, "inertia": inertia, "iterations": it, "converged": bool(shift < tol)},
+        "metrics": {"mode": mode, "workers": workers, "total_time": total_time, "iter_times": iter_times,
+                    "tasks_per_iter": len(chunks), "tasks_failed": tasks_failed,
+                    "n_points": len(X), "dims": X.shape[1], "chunk_size": chunk_size},
+    }
 
 
-def assign_idx(i, centers):
-    return assign_chunk(_chunks[i], centers)
-
-
-if __name__ == "__main__":
-    sizes = [10_000, 100_000, 1_000_000]
-    ks = [3, 5, 10]
-    chunk_sizes = [10_000]  # chunk-size experiment: [100, 1_000, 10_000, 50_000] with sizes=[100_000], ks=[5]
-    workers_list = [2, 4]
-    reps = 3
-    max_iter, tol, seed = 100, 1e-6, 42
-    rows = []
-
-    for n, k, chunk_size in itertools.product(sizes, ks, chunk_sizes):
-        rng = np.random.default_rng(seed)
-        blobs = rng.uniform(-20, 20, size=(k, 2))
-        X = blobs[rng.integers(0, k, n)] + rng.normal(0, 1, size=(n, 2))
-        init = X[np.random.default_rng(seed).choice(n, k, replace=False)]
-        chunks = [X[i:i + chunk_size] for i in range(0, n, chunk_size)]
-        km = KMeans(n_clusters=k, init=init, n_init=1, max_iter=300, tol=1e-10, algorithm="lloyd").fit(X)
-
-        configs = [("sequential", 1)] + [(m, w) for m in ("multiprocessing", "dask") for w in workers_list]
-        for mode, w in configs:
-            if mode == "multiprocessing":
-                pool = mp.get_context("spawn").Pool(w, initializer=init_worker, initargs=(chunks,))  # chunks sent once
-                pool.starmap(assign_idx, [(0, init)] * w)  # warm-up
-            if mode == "dask":
-                cluster = LocalCluster(n_workers=w, threads_per_worker=1)
-                client = Client(cluster)
-                chunk_refs = client.scatter(chunks)  # chunks sent to workers once
-
-            times = []
-            for _ in range(reps):
-                centers = init.copy()
-                t0 = time.perf_counter()
-                for it in range(1, max_iter + 1):
-                    if mode == "sequential":
-                        partials = [assign_chunk(c, centers) for c in chunks]
-                    elif mode == "multiprocessing":
-                        partials = pool.starmap(assign_idx, [(i, centers) for i in range(len(chunks))])
-                    else:
-                        partials = client.gather(client.map(assign_chunk, chunk_refs, centers=centers))
-                    sums = sum(p[0] for p in partials)
-                    counts = sum(p[1] for p in partials)
-                    inertia = sum(p[2] for p in partials)
-                    new = centers.copy()
-                    nz = counts > 0
-                    new[nz] = sums[nz] / counts[nz][:, None]
-                    shift = np.linalg.norm(new - centers, axis=1).max()
-                    centers = new
-                    if shift < tol:
-                        break
-                times.append(time.perf_counter() - t0)
-
-            if mode == "multiprocessing":
-                pool.terminate()
-                pool.join()
-            if mode == "dask":
-                client.close()
-                cluster.close()
-
-            t = float(np.mean(times))
-            if mode == "sequential":
-                seq_time = t
-            rows.append(dict(n=n, k=k, mode=mode, workers=w, chunk_size=chunk_size,
-                             tasks_per_iter=len(chunks), time=t, ms_per_iter=t / it * 1000,
-                             iterations=it, inertia=inertia, speedup=seq_time / t,
-                             efficiency=seq_time / t / w * 100,
-                             sklearn_inertia=km.inertia_,
-                             inertia_diff_pct=abs(inertia - km.inertia_) / km.inertia_ * 100))
-            print(rows[-1])
-            pd.DataFrame(rows).to_csv("kmeans_results_scikit.csv", index=False)  # saved after every row
+if __name__ == "__main__":  # required on Windows
+    for mode in ("sequential", "multiprocessing", "dask"):
+        r = run(mode, {"dataset": "data/datasets/household_power_consumption.csv.gz", "n": 10_000, "k": 4, "workers": 2})
+        print(mode, r["output"]["iterations"], r["output"]["inertia"], round(r["metrics"]["total_time"], 3))
+    r = run("sequential", {"k": 5, "n": 50_000})  # synthetic data still works
+    print("synthetic", r["output"]["iterations"], r["output"]["inertia"])
