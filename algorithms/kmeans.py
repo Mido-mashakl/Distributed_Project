@@ -20,13 +20,27 @@ def assign_chunk(chunk, centers):
     return sums, counts, d[np.arange(len(chunk)), labels].sum()
 
 
+def load_dataset(path):
+    """CSV / .csv.gz -> standardized numeric array. Separator auto-detected (; or ,), '?' = missing,
+    non-numeric columns (Date, Time...) dropped, incomplete rows dropped."""
+    path = str(path)
+    with (gzip.open(path, "rt") if path.endswith(".gz") else open(path)) as f:
+        sep = ";" if ";" in f.readline() else ","
+    df = pd.read_csv(path, sep=sep, na_values="?")
+    X = df.select_dtypes("number").dropna().to_numpy(dtype=np.float64)
+    if X.shape[1] == 0 or len(X) == 0:
+        raise ValueError("The dataset has no complete numeric rows.")
+    std = X.std(axis=0)
+    std[std == 0] = 1.0  # constant column: avoid dividing by zero
+    return (X - X.mean(axis=0)) / std
+
+
 def run(mode, config):
     """K-Means in any mode. Only "k" is required.
 
     Data (first match wins):
       "points"   ready numpy array (n, dims), used as is
-      "dataset"  path to a CSV / .csv.gz: separator auto-detected (; or ,), '?' = missing,
-                 non-numeric columns (Date, Time...) dropped, incomplete rows dropped, columns standardized
+      "dataset"  path to a CSV / .csv.gz (see load_dataset)
       otherwise  synthetic blobs from generate_kmeans (dims, seed)
     Other keys: n (subsample size), workers, scheduling, chunk_size, max_iter, tol, seed
     """
@@ -40,16 +54,7 @@ def run(mode, config):
     if config.get("points") is not None:
         X = np.asarray(config["points"], dtype=np.float64)
     elif config.get("dataset"):
-        path = str(config["dataset"])
-        with (gzip.open(path, "rt") if path.endswith(".gz") else open(path)) as f:
-            sep = ";" if ";" in f.readline() else ","
-        df = pd.read_csv(path, sep=sep, na_values="?")
-        X = df.select_dtypes("number").dropna().to_numpy(dtype=np.float64)
-        if X.shape[1] == 0 or len(X) == 0:
-            raise ValueError("The dataset has no complete numeric rows.")
-        std = X.std(axis=0)
-        std[std == 0] = 1.0  # constant column: avoid dividing by zero
-        X = (X - X.mean(axis=0)) / std
+        X = load_dataset(config["dataset"])
     else:
         X = generate_kmeans(n=n or 100_000, k=k, dims=config.get("dims", 2), seed=seed)
 
@@ -92,8 +97,36 @@ def run(mode, config):
 
 
 if __name__ == "__main__":  # required on Windows
-    for mode in ("sequential", "multiprocessing", "dask"):
-        r = run(mode, {"dataset": "data/datasets/household_power_consumption.csv.gz", "n": 10_000, "k": 4, "workers": 2})
-        print(mode, r["output"]["iterations"], r["output"]["inertia"], round(r["metrics"]["total_time"], 3))
-    r = run("sequential", {"k": 5, "n": 50_000})  # synthetic data still works
-    print("synthetic", r["output"]["iterations"], r["output"]["inertia"])
+    import itertools
+    from sklearn.cluster import KMeans  # validation only
+
+    sizes = [10_000, 100_000, 1_000_000]
+    ks = [3, 5, 10]
+    chunk_sizes = [10_000]  # chunk-size experiment: [100, 1_000, 10_000, 50_000] with sizes=[100_000], ks=[5]
+    workers_list = [2, 4]
+    reps = 3
+    seed = DEFAULT_SEED
+    rows = []
+
+    full = load_dataset("data/datasets/household_power_consumption.csv.gz")  # loaded once
+
+    for n, k, chunk_size in itertools.product(sizes, ks, chunk_sizes):
+        X = full[np.random.default_rng(seed).choice(len(full), n, replace=False)]
+        init = X[np.random.default_rng(seed).choice(n, k, replace=False)]
+        km = KMeans(n_clusters=k, init=init, n_init=1, max_iter=300, tol=1e-10, algorithm="lloyd").fit(X)
+
+        for mode, w in [("sequential", 1)] + [(m, w) for m in ("multiprocessing", "dask") for w in workers_list]:
+            runs = [run(mode, {"points": X, "k": k, "workers": w, "chunk_size": chunk_size, "seed": seed})
+                    for _ in range(reps)]
+            t = float(np.mean([r["metrics"]["total_time"] for r in runs]))
+            it, inertia = runs[0]["output"]["iterations"], runs[0]["output"]["inertia"]
+            if mode == "sequential":
+                seq_time = t
+            rows.append(dict(n=n, k=k, mode=mode, workers=w, chunk_size=chunk_size,
+                             tasks_per_iter=runs[0]["metrics"]["tasks_per_iter"], time=t, ms_per_iter=t / it * 1000,
+                             iterations=it, inertia=inertia, speedup=seq_time / t,
+                             efficiency=seq_time / t / w * 100,
+                             sklearn_inertia=km.inertia_,
+                             inertia_diff_pct=abs(inertia - km.inertia_) / km.inertia_ * 100))
+            print(rows[-1])
+            pd.DataFrame(rows).to_csv("kmeans_results_scikit.csv", index=False)  # saved after every row
