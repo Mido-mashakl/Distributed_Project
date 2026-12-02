@@ -101,3 +101,62 @@ def test_a_bad_portfolio_fails_clearly():
     from execution.base import TaskError
     with pytest.raises(TaskError, match="weights must sum to 1"):
         run("sequential", {**SMALL, "weights": [0.5, 0.5, 0.5]})
+
+
+
+def test_run_with_synthetic_portfolio():
+    config = {
+        **SMALL,
+        "portfolio_source": "synthetic",
+        "n_assets": 5,
+        "portfolio_seed": 42,
+        "return_values": True,
+    }
+
+    out = run("sequential", config)
+
+    assert out["results"]["n_simulations"] == 20_000
+    assert out["final_values"].shape == (20_000,)
+    assert np.all(np.isfinite(out["final_values"]))
+
+
+def test_synthetic_portfolio_reproducibility():
+    config = {
+        **SMALL,
+        "portfolio_source": "synthetic",
+        "n_assets": 5,
+        "portfolio_seed": 100,
+        "return_values": True,
+    }
+
+    first = run("sequential", config)
+    second = run("sequential", config)
+
+    assert first["results"] == second["results"]
+    assert np.array_equal(first["final_values"], second["final_values"])
+
+
+def test_different_portfolio_seeds_change_results():
+    config = {
+        **SMALL,
+        "portfolio_source": "synthetic",
+        "return_values": True,
+    }
+
+    first = run("sequential", {**config, "portfolio_seed": 42})
+    second = run("sequential", {**config, "portfolio_seed": 100})
+
+    assert first["results"] != second["results"]
+    assert not np.array_equal(
+        first["final_values"],
+        second["final_values"],
+    )
+
+
+def test_invalid_portfolio_source_is_rejected():
+    with pytest.raises(ValueError, match="portfolio_source"):
+        run("sequential", {
+            **SMALL,
+            "portfolio_source": "unknown",
+        })
+

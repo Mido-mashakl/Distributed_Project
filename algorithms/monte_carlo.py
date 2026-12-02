@@ -3,6 +3,7 @@ import time
 import numpy as np
 from core.factory import make_engine
 from data.generators import chunk_seeds, split_sizes
+from data.monte_carlo_portfolio_generator import generate_portfolio
 
 
 def create_chunks(
@@ -270,7 +271,11 @@ DEFAULT_CONFIG = {
     "scheduling": "dynamic",      # "dynamic" | "static" (ignored by "sequential")
     "warmup": True,               # start the pool/cluster before timing (see run())
     "return_values": False,       # True: also return every final portfolio value
-    # --- portfolio: stocks, bonds, gold ---
+
+    # --- portfolio source ---
+    "portfolio_source": "manual",  # "manual" | "synthetic"
+
+    # --- manual portfolio: stocks, bonds, gold ---
     "initial_capital": 100_000.0,
     "weights": [0.5, 0.3, 0.2],
     "expected_returns": [0.10, 0.04, 0.06],   # per year
@@ -281,6 +286,15 @@ DEFAULT_CONFIG = {
         [0.1, 0.3, 1.0],
     ],
     "years": 1.0,
+
+    # --- synthetic portfolio settings ---
+    "n_assets": 3,
+    "portfolio_seed": 42,
+    "min_expected_return": 0.03,
+    "max_expected_return": 0.15,
+    "min_volatility": 0.05,
+    "max_volatility": 0.30,
+
     # --- risk statistics ---
     "confidence_level": 0.95,
     "worst_fraction": 0.01,
@@ -300,6 +314,12 @@ def build_config(config: dict | None = None) -> dict:
     if unknown:
         raise ValueError(f"Unknown config key(s): {sorted(unknown)}.")
     merged = {**DEFAULT_CONFIG, **config}
+
+    # Validate portfolio source
+    if merged["portfolio_source"] not in ("manual", "synthetic"):
+        raise ValueError(
+            "portfolio_source must be either 'manual' or 'synthetic'."
+        )
 
     for key in ("n_simulations", "chunk_size"):
         value = merged[key]
@@ -341,14 +361,40 @@ def run(mode: str, config: dict | None = None) -> dict:
     mode_key = str(mode).strip().lower()
 
     chunks = create_chunks(cfg["n_simulations"], cfg["chunk_size"], cfg["seed"])
-    portfolio = {
-        "initial_capital": cfg["initial_capital"],
-        "weights": np.asarray(cfg["weights"], dtype=float),
-        "expected_returns": np.asarray(cfg["expected_returns"], dtype=float),
-        "volatilities": np.asarray(cfg["volatilities"], dtype=float),
-        "correlation_matrix": np.asarray(cfg["correlation_matrix"], dtype=float),
-        "years": cfg["years"],
-    }
+    if cfg["portfolio_source"] == "synthetic":
+        portfolio = generate_portfolio(
+            n_assets=cfg["n_assets"],
+            initial_capital=cfg["initial_capital"],
+            years=cfg["years"],
+            seed=cfg["portfolio_seed"],
+            min_expected_return=cfg["min_expected_return"],
+            max_expected_return=cfg["max_expected_return"],
+            min_volatility=cfg["min_volatility"],
+            max_volatility=cfg["max_volatility"],
+        )
+
+    else:
+        portfolio = {
+            "initial_capital": cfg["initial_capital"],
+            "weights": cfg["weights"],
+            "expected_returns": cfg["expected_returns"],
+            "volatilities": cfg["volatilities"],
+            "correlation_matrix": cfg["correlation_matrix"],
+            "years": cfg["years"],
+        }
+
+    # Convert portfolio parameters to NumPy arrays
+    portfolio["weights"] = np.asarray(portfolio["weights"], dtype=float)
+    portfolio["expected_returns"] = np.asarray(
+        portfolio["expected_returns"], dtype=float
+    )
+    portfolio["volatilities"] = np.asarray(
+        portfolio["volatilities"], dtype=float
+    )
+    portfolio["correlation_matrix"] = np.asarray(
+        portfolio["correlation_matrix"], dtype=float
+    )
+
 
     t_startup = time.perf_counter()
     with make_engine(mode_key, workers=cfg["workers"], scheduling=cfg["scheduling"]) as engine:
@@ -368,7 +414,7 @@ def run(mode: str, config: dict | None = None) -> dict:
     final_values = np.concatenate(partials)
     results = aggregate_results(
         final_values,
-        cfg["initial_capital"],
+        portfolio["initial_capital"],
         confidence_level=cfg["confidence_level"],
         worst_fraction=cfg["worst_fraction"],
     )
