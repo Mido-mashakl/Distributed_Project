@@ -88,7 +88,7 @@ class DaskEngine(Engine):
         failures = []
 
         scattered = {
-            name: self.client.scatter(value, broadcast=True)
+            name: self.client.scatter(value, broadcast=True, hash=False)
             for name, value in shared.items()
         }
 
