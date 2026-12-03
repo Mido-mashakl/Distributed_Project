@@ -2,24 +2,20 @@ from __future__ import annotations
 
 from typing import Any, Callable, Sequence
 
+from monitoring.system_monitor import SystemMonitor
 from execution.base import Engine
 from monitoring.performance_metrics import summarize_engine_stats
 
 
 
-def make_chunks(items: Sequence[Any], chunk_size: int) -> list[list[Any]]:
-    """Split a sequence of items into chunks of a specified size.
-
-    Args:
-        items (Sequence[Any]): The sequence of items to be chunked.
-        chunk_size (int): The size of each chunk.
-
-    Returns:
-        list[list[Any]]: A list of chunks, where each chunk is a list of items.
-    """
+def make_chunks(items: Sequence[Any], chunk_size: int) -> list[Any]:
+    """Split items into chunks of chunk_size (numpy arrays stay as cheap slices)."""
     if chunk_size <= 0:
         raise ValueError("chunk_size must be greater than 0.")
-    
+
+    if hasattr(items, "shape"):  # numpy array
+        return [items[i : i + chunk_size] for i in range(0, len(items), chunk_size)]
+
     return [list(items[i : i + chunk_size]) for i in range(0, len(items), chunk_size)]
 
 
@@ -30,51 +26,41 @@ def evaluate_chunk_sizes(
     chunk_sizes: Sequence[int],
     t_seq: float | None = None,
     peak_memory_mb: float = 0.0,
-    **shared: Any,    
+    measure_memory: bool = False,
+    **shared: Any,
 ) -> dict[str, Any]:
-    """Evaluate different chunk sizes on an engine and return the best one.
-
-    Args:
-        engine (Engine): Execution engine implementing `map` and `last_stats`.
-        task_fn (Callable[..., Any]): Function applied to each chunk.
-        items (Sequence[Any]): Input items to split into chunks.
-        chunk_sizes (Sequence[int]): Candidate chunk sizes to benchmark.
-        t_seq (float | None): Optional sequential baseline time in seconds.
-        peak_memory_mb (float): Optional peak memory usage in MB.
-        **shared (Any): Extra keyword arguments forwarded to `engine.map`.
-
-    Returns:
-        dict[str, Any]: Best chunk size, best execution time, and all run results.
-    """
+    """Benchmark chunk sizes. With measure_memory=True the peak system RAM
+    during each map() call is recorded per chunk size."""
     if not chunk_sizes:
-            raise ValueError("chunk_sizes must not be empty.")
-            
+        raise ValueError("chunk_sizes must not be empty.")
+
     results: list[dict[str, Any]] = []
 
     for size in chunk_sizes:
         chunks = make_chunks(items, size)
-        engine.map(task_fn, chunks, **shared)
-        summary = summarize_engine_stats(
-            engine.last_stats,
-            t_seq=t_seq,
-            peak_memory_mb=peak_memory_mb,
-        )
-        results.append(
-            {
-                "chunk_size": size,
-                "num_chunks": len(chunks),
-                "summary": summary,
-            }
-        )
+        peak = peak_memory_mb
+
+        if measure_memory:
+            monitor = SystemMonitor(interval=0.1)
+            monitor.start()
+            try:
+                engine.map(task_fn, chunks, **shared)
+            finally:
+                samples = monitor.stop()
+            used = [s["ram_used_mb"] for s in samples if s["ram_used_mb"] is not None]
+            peak = max(used) if used else peak_memory_mb
+        else:
+            engine.map(task_fn, chunks, **shared)
+
+        summary = summarize_engine_stats(engine.last_stats, t_seq=t_seq, peak_memory_mb=peak)
+        results.append({"chunk_size": size, "num_chunks": len(chunks), "summary": summary})
 
     best = min(results, key=lambda r: float(r["summary"]["execution_time"]))
-
     return {
         "best_chunk_size": best["chunk_size"],
         "best_execution_time": best["summary"]["execution_time"],
         "results": results,
     }
-    
     
 def rank_chunk_results(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Rank chunk size results based on execution time.
@@ -116,6 +102,6 @@ def format_chunk_report(evaluation: dict[str, Any]) -> str:
         summary = row.get("summary") or {}
         exec_time = summary.get("execution_time")
         mark = " <- best" if size == best_size else ""
-        lines.append(f"size={size}: time={exec_time}{mark}")
+        lines.append(f"size={size}: time={round(exec_time, 4)}{mark}")
 
     return "\n".join(lines)
