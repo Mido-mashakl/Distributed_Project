@@ -72,15 +72,22 @@ class MultiprocessingEngine(Engine):
         failures: list[tuple[int, str]] = []
 
         start = time.perf_counter()
+        self._report_progress(0, 0, n)
+        finished = 0
         if n:
             pool = self._get_pool()
             task = partial(_run_task, fn, shared)
             chunksize = 1 if self.scheduling == "dynamic" else math.ceil(n / self.workers)
-            for index, result, ok, error, seconds, pid in pool.imap(task, items, chunksize):
+            # imap_unordered gives each result as soon as its task ends (live progress);
+            # results are placed by index, so the final order is still the chunk order.
+            for index, result, ok, error, seconds, pid in pool.imap_unordered(task, items, chunksize):
                 results[index] = result
                 records[index] = {"index": index, "worker": pid, "seconds": seconds, "ok": ok}
                 if not ok:
                     failures.append((index, error))
+                finished += 1
+                self._report_progress(finished - len(failures), len(failures), n)
+            failures.sort()  # lowest task index first, as before
         wall = time.perf_counter() - start
 
         self.last_stats = {

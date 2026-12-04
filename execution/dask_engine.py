@@ -88,7 +88,7 @@ class DaskEngine(Engine):
         failures = []
 
         scattered = {
-            name: self.client.scatter(value, broadcast=True)
+            name: self.client.scatter(value, broadcast=True, hash=False)
             for name, value in shared.items()
         }
 
@@ -107,6 +107,8 @@ class DaskEngine(Engine):
                 self.client.submit(_timed_task, fn, chunk, retries=retries, pure=False,
                                    **extra, **scattered)
             )
+            
+        self._report_progress(0, 0, n)    
 
         for index, future in enumerate(futures):
             try:
@@ -116,6 +118,8 @@ class DaskEngine(Engine):
             except Exception as exc:  # noqa: BLE001  (report every kind of task failure)
                 failures.append((index, f"{type(exc).__name__}: {exc}"))
                 records[index] = {"index": index, "worker": None, "seconds": 0.0, "ok": False}
+            self._report_progress(index + 1 - len(failures), len(failures), n)
+                            
         wall = time.perf_counter() - start
 
         self.last_stats = {

@@ -132,3 +132,23 @@ def summarize_engine_stats(stats: dict[str, object],t_seq: float | None = None,p
         completed_tasks=tasks_done,
         failed_tasks=tasks_failed,
     )
+    
+    
+def worker_utilization(worker_stats: list[dict], workers: int, compute_time: float) -> float:
+    """Percent of available worker-time spent computing: busy / (workers * compute_time) * 100."""
+    if workers <= 0:
+        raise ValueError("workers must be greater than zero.")
+    if compute_time <= 0:
+        return 0.0
+    busy = sum(float(w.get("busy_time", 0.0)) for w in worker_stats)
+    return busy / (workers * compute_time) * 100
+
+
+def load_imbalance(worker_stats: list[dict], workers: int) -> float:
+        """max busy time / mean busy time over all workers. 1.0 means perfectly balanced."""
+        if workers <= 0:
+            raise ValueError("workers must be greater than zero.")
+        busy = [float(w.get("busy_time", 0.0)) for w in worker_stats]
+        busy += [0.0] * max(0, workers - len(busy))  # workers that got no task
+        mean = sum(busy) / len(busy)
+        return max(busy) / mean if mean > 0 else 1.0
