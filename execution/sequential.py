@@ -42,6 +42,7 @@ class SequentialEngine(Engine):
         pid = os.getpid()
 
         start = time.perf_counter()
+        self._report_progress(0, 0, n)
         for index, chunk in enumerate(chunks):
             t0 = time.perf_counter()
             try:
@@ -53,6 +54,7 @@ class SequentialEngine(Engine):
             records.append(
                 {"index": index, "worker": pid, "seconds": time.perf_counter() - t0, "ok": ok}
             )
+            self._report_progress(index + 1 - len(failures), len(failures), n)
         wall = time.perf_counter() - start
 
         self.last_stats = {
