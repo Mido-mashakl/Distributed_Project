@@ -6,6 +6,7 @@ from .chunk_optimizer import (
 )
 from .performance_metrics import summarize_engine_stats, worker_utilization, load_imbalance
 from .system_monitor import SystemMonitor, get_system_snapshot
+from .run_monitor import RunMonitor
 
 __all__ = [
     "summarize_engine_stats",
