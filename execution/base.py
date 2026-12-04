@@ -54,6 +54,8 @@ class Engine(ABC):
         #   "tasks": [ {"index", "worker", "seconds", "ok"} ... ]   one per task
         # }
         self.last_stats: dict[str, Any] = {}
+                # Optional: callback(done, failed, total), called while map() is running.
+        self.progress_callback: Callable[[int, int, int], None] | None = None
 
     @abstractmethod
     def map(self, fn: Callable[..., Any], chunks: Sequence[Any], **shared: Any) -> list[Any]:
@@ -61,6 +63,16 @@ class Engine(ABC):
 
     def close(self) -> None:
         """Release processes / connections. Safe to call more than once."""
+        
+    def _report_progress(self, done: int, failed: int, total: int) -> None:
+        """Tell the GUI how many tasks are finished. Never breaks the computation."""
+        callback = self.progress_callback
+        if callback is None:
+            return
+        try:
+            callback(done, failed, total)
+        except Exception:  # noqa: BLE001
+            pass
 
     def __enter__(self) -> "Engine":
         return self
