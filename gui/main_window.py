@@ -28,7 +28,7 @@ class MainWindow(QMainWindow):
         self.resize(1240, 780)
         self.setStyleSheet(APP_STYLESHEET)
 
-        self.adapter = EngineAdapter(use_mock=True)
+        self.adapter = EngineAdapter(use_mock=False)  # Set to True for testing without actual engines
         self.history: list[ExperimentResult] = []
         self.worker: ExperimentWorker | None = None
 

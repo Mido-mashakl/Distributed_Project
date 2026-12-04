@@ -89,7 +89,7 @@ class DashboardScreen(QWidget):
             StatCard("System Memory (RAM)", f"{total_ram_gb:.1f} GB", f"{avail_ram_gb:.1f} GB available", ACCENT_GREEN), 0, 1
         )
         cards_layout.addWidget(
-            StatCard("Available Algorithms", "3", "K-Means • Graph • Monte Carlo", ACCENT_YELLOW), 0, 2
+            StatCard("Available Algorithms", "2", "K-Means • Monte Carlo", ACCENT_YELLOW), 0, 2
         )
         cards_layout.addWidget(
             StatCard("Execution Modes", "3", "Sequential • Multiprocessing • Dask", ACCENT_PURPLE), 0, 3
@@ -103,9 +103,8 @@ class DashboardScreen(QWidget):
         algos_box = self._create_info_box(
             "Supported Algorithms",
             [
-                "• Large-Scale K-Means Clustering (10k – 1M points)",
-                "• Large-Scale Graph Processing (BFS, Shortest Path, PageRank, Centrality)",
-                "• Large-Scale Monte Carlo Simulation (100k – 10M portfolios)",
+                "• Large-Scale K-Means Clustering (10k – 1M synthetic numerical points)",
+                "• Large-Scale Monte Carlo Simulation (100k – 10M financial portfolio scenarios)",
             ],
         )
         modes_box = self._create_info_box(

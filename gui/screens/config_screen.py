@@ -3,12 +3,10 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QPushButton,
     QSpinBox,
     QStackedWidget,
@@ -20,17 +18,17 @@ from gui.engine_adapter import ExperimentConfig
 from gui.theme import (
     ACCENT_BLUE,
     ACCENT_GREEN,
-    ACCENT_PINK,
     ACCENT_PURPLE,
     ACCENT_YELLOW,
     BG_CARD,
     BORDER,
+    ICON_CHECK,
     TEXT_MAIN,
 )
 
 
 class ConfigScreen(QWidget):
-    """Screen 3: Experiment Configuration."""
+    """Screen 3: Experiment Configuration (Synthetic data generation only)."""
 
     start_requested = Signal(object)  # Emits ExperimentConfig
 
@@ -69,7 +67,7 @@ class ConfigScreen(QWidget):
         layout.addWidget(header)
         layout.addWidget(self.algo_badge)
 
-        # Two-column layout: Left (Execution & Dataset), Right (Algorithm-Specific Params)
+        # Two-column layout: Left (Execution), Right (Data Generation & Algorithm Params)
         columns = QHBoxLayout()
         columns.setSpacing(18)
 
@@ -84,15 +82,15 @@ class ConfigScreen(QWidget):
         self.mode_combo.currentTextChanged.connect(self._on_mode_changed)
         left_form.addRow("Execution Mode:", self.mode_combo)
 
-        # Workers (Centered)
+        # Workers
         self.workers_spin = self._create_spinbox(1, max(2, os.cpu_count() or 8), 4)
         left_form.addRow("Number of Workers:", self.workers_spin)
 
         # Chunk Size
         self.chunk_combo = QComboBox()
         self.chunk_combo.setEditable(True)
-        self.chunk_combo.addItems(["100", "1000", "10000", "50000"])
-        self.chunk_combo.setCurrentText("1000")
+        self.chunk_combo.addItems(["1000", "5000", "10000", "50000"])
+        self.chunk_combo.setCurrentText("10000")
         left_form.addRow("Chunk Size:", self.chunk_combo)
 
         # Scheduling
@@ -100,14 +98,14 @@ class ConfigScreen(QWidget):
         self.sched_combo.addItems(["dynamic", "static"])
         left_form.addRow("Task Scheduling:", self.sched_combo)
 
-        # Repetitions & Seed (Centered)
+        # Repetitions & Seed
         self.reps_spin = self._create_spinbox(1, 20, 1)
         left_form.addRow("Repetitions:", self.reps_spin)
 
         self.seed_spin = self._create_spinbox(0, 999_999, 42)
         left_form.addRow("Random Seed:", self.seed_spin)
 
-        # Fault Tolerance Simulation (Visible Neo-Brutalist Checkbox)
+        # Fault Tolerance Simulation (Neo-Brutalist Checkbox with Crisp Checkmark)
         self.failure_chk = QCheckBox("Simulate worker failure mid-run (Dask only)")
         self.failure_chk.setStyleSheet(f"""
             QCheckBox {{
@@ -118,8 +116,8 @@ class ConfigScreen(QWidget):
                 spacing: 10px;
             }}
             QCheckBox::indicator {{
-                width: 18px;
-                height: 18px;
+                width: 20px;
+                height: 20px;
                 border: 2px solid {BORDER};
                 border-radius: 4px;
                 background-color: {BG_CARD};
@@ -128,8 +126,9 @@ class ConfigScreen(QWidget):
                 background-color: {ACCENT_YELLOW};
             }}
             QCheckBox::indicator:checked {{
-                background-color: {ACCENT_PINK};
+                background-color: {ACCENT_YELLOW};
                 border: 2px solid {BORDER};
+                image: url("{ICON_CHECK}");
             }}
             QCheckBox:disabled {{
                 color: #9CA3AF;
@@ -145,48 +144,28 @@ class ConfigScreen(QWidget):
         left_card.layout().addStretch()
         columns.addWidget(left_card, stretch=1)
 
-        # Right Card: Dataset & Algorithm Params
-        right_card = self._create_card("Dataset & Algorithm Parameters", ACCENT_PURPLE)
+        # Right Card: Synthetic Data Size & Algorithm Params
+        right_card = self._create_card("Synthetic Data & Algorithm Parameters", ACCENT_PURPLE)
         right_form = QFormLayout()
         right_form.setSpacing(12)
 
-        # Dataset Source
-        self.source_combo = QComboBox()
-        self.source_combo.addItems(["Generate Synthetic Dataset", "Upload CSV File"])
-        self.source_combo.currentIndexChanged.connect(self._on_source_changed)
-        right_form.addRow("Dataset Source:", self.source_combo)
-
-        # Dataset Size
+        self.size_label = QLabel("Dataset Size (Points):")
         self.size_combo = QComboBox()
         self.size_combo.setEditable(True)
         self.size_combo.addItems(["10000", "100000", "1000000"])
-        right_form.addRow("Dataset Size:", self.size_combo)
-
-        # Upload CSV row
-        file_row = QHBoxLayout()
-        self.file_edit = QLineEdit()
-        self.file_edit.setPlaceholderText("No CSV file selected...")
-        self.file_edit.setEnabled(False)
-        self.browse_btn = QPushButton("Browse")
-        self.browse_btn.setEnabled(False)
-        self.browse_btn.clicked.connect(self._browse_csv)
-        file_row.addWidget(self.file_edit)
-        file_row.addWidget(self.browse_btn)
-        right_form.addRow("CSV File Path:", file_row)
+        right_form.addRow(self.size_label, self.size_combo)
 
         right_card.layout().addLayout(right_form)
 
-        # Divider label for algorithm parameters
         sub_lbl = QLabel("ALGORITHM-SPECIFIC PARAMETERS")
         sub_lbl.setStyleSheet(f"font-size: 12px; font-weight: 900; color: {TEXT_MAIN}; margin-top: 8px; border: none;")
         right_card.layout().addWidget(sub_lbl)
 
-        # Algorithm-specific stacked parameters
+        # Algorithm-specific stacked parameters (0 = K-Means, 1 = Monte Carlo)
         self.params_stack = QStackedWidget()
         self.params_stack.setStyleSheet("background-color: transparent;")
         self.params_stack.addWidget(self._build_kmeans_params())      # index 0
-        self.params_stack.addWidget(self._build_graph_params())       # index 1
-        self.params_stack.addWidget(self._build_montecarlo_params())  # index 2
+        self.params_stack.addWidget(self._build_montecarlo_params())  # index 1
         right_card.layout().addWidget(self.params_stack)
         right_card.layout().addStretch()
 
@@ -252,45 +231,39 @@ class ConfigScreen(QWidget):
         f.addRow("Max Iterations:", self.max_iter_spin)
         return w
 
-    def _build_graph_params(self) -> QWidget:
-        w = QWidget()
-        w.setStyleSheet("background-color: transparent;")
-        f = QFormLayout(w)
-        f.setContentsMargins(0, 4, 0, 0)
-        f.setSpacing(12)
-        self.graph_op_combo = QComboBox()
-        self.graph_op_combo.addItems(["BFS", "Shortest Path", "PageRank", "Degree Centrality"])
-        self.graph_kind_combo = QComboBox()
-        self.graph_kind_combo.addItems(["random", "scale_free"])
-        f.addRow("Graph Operation:", self.graph_op_combo)
-        f.addRow("Graph Type:", self.graph_kind_combo)
-        return w
-
     def _build_montecarlo_params(self) -> QWidget:
         w = QWidget()
         w.setStyleSheet("background-color: transparent;")
         f = QFormLayout(w)
         f.setContentsMargins(0, 4, 0, 0)
         f.setSpacing(12)
-        self.mc_days_spin = self._create_spinbox(1, 3650, 252)
+        self.mc_capital_spin = self._create_spinbox(1_000, 100_000_000, 100_000)
+        self.mc_capital_spin.setSingleStep(10_000)
+        self.mc_years_spin = self._create_spinbox(1, 50, 1)
+        self.mc_assets_spin = self._create_spinbox(3, 50, 3)
         self.mc_var_combo = QComboBox()
         self.mc_var_combo.addItems(["95%", "99%"])
-        f.addRow("Trading Days:", self.mc_days_spin)
+        f.addRow("Initial Capital ($):", self.mc_capital_spin)
+        f.addRow("Investment Horizon (Years):", self.mc_years_spin)
+        f.addRow("Portfolio Assets (≥ 3):", self.mc_assets_spin)
         f.addRow("VaR Confidence:", self.mc_var_combo)
         return w
 
     def set_algorithm(self, algo_key: str) -> None:
         self._algo_key = algo_key
-        titles = {
-            "kmeans": ("K-Means Clustering", 0, ["10000", "100000", "1000000"]),
-            "graph": ("Graph Processing", 1, ["1000", "5000", "20000"]),
-            "monte_carlo": ("Monte Carlo Simulation", 2, ["100000", "1000000", "10000000"]),
-        }
-        name, idx, presets = titles.get(algo_key, titles["kmeans"])
-        self.algo_badge.setText(f"Selected Algorithm: {name}")
-        self.params_stack.setCurrentIndex(idx)
-        self.size_combo.clear()
-        self.size_combo.addItems(presets)
+        if algo_key == "monte_carlo":
+            self.algo_badge.setText("Selected Algorithm: Monte Carlo Simulation")
+            self.size_label.setText("Simulations Count:")
+            self.params_stack.setCurrentIndex(1)
+            self.size_combo.clear()
+            self.size_combo.addItems(["100000", "1000000", "10000000"])
+        else:
+            self._algo_key = "kmeans"
+            self.algo_badge.setText("Selected Algorithm: K-Means Clustering")
+            self.size_label.setText("Dataset Size (Points):")
+            self.params_stack.setCurrentIndex(0)
+            self.size_combo.clear()
+            self.size_combo.addItems(["10000", "100000", "1000000"])
 
     def _on_mode_changed(self, mode: str) -> None:
         is_seq = mode == "sequential"
@@ -300,17 +273,6 @@ class ConfigScreen(QWidget):
         if mode != "dask":
             self.failure_chk.setChecked(False)
 
-    def _on_source_changed(self, index: int) -> None:
-        is_upload = index == 1
-        self.file_edit.setEnabled(is_upload)
-        self.browse_btn.setEnabled(is_upload)
-        self.size_combo.setEnabled(not is_upload)
-
-    def _browse_csv(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Select Dataset CSV", "", "CSV Files (*.csv)")
-        if path:
-            self.file_edit.setText(path)
-
     def _emit_start(self) -> None:
         try:
             dataset_size = int(self.size_combo.currentText().replace(",", "").strip())
@@ -319,18 +281,23 @@ class ConfigScreen(QWidget):
         try:
             chunk_size = int(self.chunk_combo.currentText().replace(",", "").strip())
         except ValueError:
-            chunk_size = 1_000
+            chunk_size = 10_000
 
         params: dict = {}
-        if self.source_combo.currentIndex() == 1 and self.file_edit.text().strip():
-            params["dataset_path"] = self.file_edit.text().strip()
-
         if self._algo_key == "kmeans":
-            params.update({"k": self.k_spin.value(), "dims": self.dims_spin.value(), "max_iter": self.max_iter_spin.value()})
-        elif self._algo_key == "graph":
-            params.update({"operation": self.graph_op_combo.currentText(), "kind": self.graph_kind_combo.currentText()})
+            params.update({
+                "k": self.k_spin.value(),
+                "dims": self.dims_spin.value(),
+                "max_iter": self.max_iter_spin.value(),
+            })
         elif self._algo_key == "monte_carlo":
-            params.update({"days": self.mc_days_spin.value(), "var_confidence": self.mc_var_combo.currentText()})
+            conf = 0.99 if self.mc_var_combo.currentText() == "99%" else 0.95
+            params.update({
+                "initial_capital": float(self.mc_capital_spin.value()),
+                "years": float(self.mc_years_spin.value()),
+                "n_assets": self.mc_assets_spin.value(),
+                "confidence_level": conf,
+            })
 
         config = ExperimentConfig(
             algorithm=self._algo_key,

@@ -23,22 +23,12 @@ ALGORITHMS = {
     "kmeans": {
         "title": "Large-Scale K-Means Clustering",
         "tag": "Unsupervised ML • Iterative",
-        "short": "Partition large numerical datasets into K clusters using manual distance & centroid updates.",
+        "short": "Partition large synthetic numerical datasets into K clusters using manual distance & centroid updates.",
         "details": (
-            "• Operations: Initialize K centers, assign points in parallel chunks, aggregate partial sums & counts, "
-            "and repeat until convergence.\n"
+            "• Operations: Generate synthetic points, initialize K centers, assign points in parallel chunks, "
+            "aggregate partial sums & counts, and repeat until convergence.\n"
             "• Recommended Dataset Sizes: 10,000 | 100,000 | 1,000,000 points.\n"
             "• Validation: Manual implementation validated against scikit-learn inertia."
-        ),
-    },
-    "graph": {
-        "title": "Large-Scale Graph Processing",
-        "tag": "Network Analysis • Dependencies",
-        "short": "Analyze large social, transport, or communication networks across multiple graph algorithms.",
-        "details": (
-            "• Operations: Breadth-First Search (BFS), Shortest-Path computation, PageRank, and Degree Centrality.\n"
-            "• Experiments: Compare execution time across varying node counts, edge densities, and communication overhead.\n"
-            "• Challenge: Investigates parallelizing algorithms with inter-node dependencies."
         ),
     },
     "monte_carlo": {
@@ -46,10 +36,10 @@ ALGORITHMS = {
         "tag": "Financial Risk • Embarrassingly Parallel",
         "short": "Execute millions of independent financial market scenarios to estimate portfolio risk.",
         "details": (
-            "• Operations: Generate random market scenarios, simulate portfolio values, compute Average Return, "
-            "Loss Probability, Value at Risk (VaR), and Worst-Case outcomes.\n"
+            "• Operations: Generate synthetic portfolio & random market scenarios, simulate portfolio values, "
+            "compute Average Return, Loss Probability, Value at Risk (VaR), and Worst-Case outcomes.\n"
             "• Recommended Runs: 100,000 | 1,000,000 | 10,000,000 simulations.\n"
-            "• Seeding Rule: Independent deterministic seed per chunk."
+            "• Seeding Rule: Independent deterministic seed per chunk across all modes."
         ),
     },
 }
@@ -58,7 +48,7 @@ ALGORITHMS = {
 class AlgorithmScreen(QWidget):
     """Screen 2: Algorithm Selection."""
 
-    algorithm_selected = Signal(str)  # Emits "kmeans" | "graph" | "monte_carlo"
+    algorithm_selected = Signal(str)  # Emits "kmeans" | "monte_carlo"
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -74,12 +64,12 @@ class AlgorithmScreen(QWidget):
 
         header = QLabel("Select Computational Algorithm")
         header.setStyleSheet(f"font-size: 26px; font-weight: 900; color: {TEXT_MAIN};")
-        sub = QLabel("Choose one of the three benchmark problems to inspect its details and configure an experiment.")
+        sub = QLabel("Choose one of the two benchmark problems to inspect its details and configure an experiment.")
         sub.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {TEXT_MUTED};")
         layout.addWidget(header)
         layout.addWidget(sub)
 
-        # 3 Selectable Cards
+        # 2 Selectable Cards
         cards_row = QHBoxLayout()
         cards_row.setSpacing(16)
 

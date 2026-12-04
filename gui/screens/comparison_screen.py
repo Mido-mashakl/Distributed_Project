@@ -39,7 +39,7 @@ class ComparisonScreen(QWidget):
         top_row.addStretch()
 
         self.algo_filter = QComboBox()
-        self.algo_filter.addItems(["All Algorithms", "kmeans", "graph", "monte_carlo"])
+        self.algo_filter.addItems(["All Algorithms", "kmeans", "monte_carlo"])
         self.algo_filter.currentTextChanged.connect(self.refresh_charts)
 
         self.refresh_btn = QPushButton("↻ Refresh")
@@ -127,7 +127,6 @@ class ComparisonScreen(QWidget):
             ax.set_ylabel(ylabel, color=TEXT_MAIN, fontsize=9, fontweight="bold")
             ax.tick_params(colors=TEXT_MAIN, labelsize=9)
 
-            # Add 22% headroom so value labels never touch the top border
             max_val = max(values) if values else 0.0
             if max_val > 0:
                 ax.set_ylim(0, max_val * 1.22)
