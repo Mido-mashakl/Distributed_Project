@@ -12,23 +12,9 @@ import statistics
 from pathlib import Path
 
 from algorithms.monte_carlo import run
-from monitoring.performance_metrics import efficiency, speedup
+from monitoring.performance_metrics import efficiency, load_imbalance, speedup, worker_utilization
 from monitoring.system_monitor import SystemMonitor
 
-
-def worker_utilization(metrics: dict) -> float:
-    """Percent of the available worker-time spent computing (busy / (workers * compute_time))."""
-    busy = sum(w["busy_time"] for w in metrics["worker_stats"])
-    available = metrics["workers"] * metrics["compute_time"]
-    return 100.0 * busy / available if available > 0 else 0.0
-
-
-def load_imbalance(metrics: dict) -> float:
-    """max busy time / mean busy time. 1.0 = perfectly balanced."""
-    busy = [w["busy_time"] for w in metrics["worker_stats"]]
-    busy += [0.0] * (metrics["workers"] - len(busy))  # workers that got no task
-    mean = sum(busy) / len(busy)
-    return max(busy) / mean if mean > 0 else 1.0
 
 
 def timed_run(mode: str, cfg: dict) -> tuple[dict, float]:
@@ -94,8 +80,8 @@ def main() -> None:
                 "overhead": round(mean([m["overhead_estimate"] for m in metrics]), 4),
                 "speedup": round(sp, 3),
                 "efficiency": round(efficiency(sp, args.workers), 1),
-                "worker_utilization": round(mean([worker_utilization(m) for m in metrics]), 1),
-                "load_imbalance": round(mean([load_imbalance(m) for m in metrics]), 3),
+                "worker_utilization": round(mean([worker_utilization(m["worker_stats"], m["workers"], m["compute_time"]) for m in metrics]), 1),
+                "load_imbalance": round(mean([load_imbalance(m["worker_stats"], m["workers"]) for m in metrics]), 3),
                 "peak_memory_mb": round(max(mem for _, mem in runs), 1),
                 "tasks_failed": sum(m["tasks_failed"] for m in metrics),
             }

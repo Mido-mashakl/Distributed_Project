@@ -4,7 +4,7 @@ from .chunk_optimizer import (
     make_chunks,
     rank_chunk_results,
 )
-from .performance_metrics import summarize_engine_stats
+from .performance_metrics import summarize_engine_stats, worker_utilization, load_imbalance
 from .system_monitor import SystemMonitor, get_system_snapshot
 
 __all__ = [
@@ -15,4 +15,6 @@ __all__ = [
     "format_chunk_report",
     "get_system_snapshot",
     "SystemMonitor",
+    "worker_utilization",
+    "load_imbalance",
 ]
