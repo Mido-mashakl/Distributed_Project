@@ -8,7 +8,7 @@ import numpy as np
 import psutil
 
 from algorithms import monte_carlo
-from algorithms.kmeans import assign_chunk
+from algorithms.kmeans import assign_chunk, load_dataset
 from core.factory import make_engine
 from data.generators import generate_kmeans
 from execution.base import TaskError
@@ -99,7 +99,16 @@ class EngineAdapter:
         max_iter = int(config.params.get("max_iter", 100))
         tol = 1e-6
 
-        X = generate_kmeans(n=config.dataset_size, k=k, dims=dims, seed=config.seed)
+        dataset_path = config.params.get("dataset_path")
+        if dataset_path:
+            X = load_dataset(dataset_path)
+            config.dataset_size = int(len(X))
+        else:
+            X = generate_kmeans(n=config.dataset_size, k=k, dims=dims, seed=config.seed)
+
+        if k > len(X):
+            raise ValueError(f"Clusters K ({k}) cannot exceed dataset rows ({len(X)}).")
+
         chunks = [X[i : i + config.chunk_size] for i in range(0, len(X), config.chunk_size)]
         init_centers = X[np.random.default_rng(config.seed).choice(len(X), k, replace=False)]
 

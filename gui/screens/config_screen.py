@@ -3,10 +3,13 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QMessageBox,
     QPushButton,
     QSpinBox,
     QStackedWidget,
@@ -28,7 +31,7 @@ from gui.theme import (
 
 
 class ConfigScreen(QWidget):
-    """Screen 3: Experiment Configuration (Synthetic data generation only)."""
+    """Screen 3: Experiment Configuration (CSV upload for K-Means, Synthetic for Monte Carlo)."""
 
     start_requested = Signal(object)  # Emits ExperimentConfig
 
@@ -67,7 +70,7 @@ class ConfigScreen(QWidget):
         layout.addWidget(header)
         layout.addWidget(self.algo_badge)
 
-        # Two-column layout: Left (Execution), Right (Data Generation & Algorithm Params)
+        # Two-column layout: Left (Execution), Right (Data & Algorithm Params)
         columns = QHBoxLayout()
         columns.setSpacing(18)
 
@@ -144,11 +147,37 @@ class ConfigScreen(QWidget):
         left_card.layout().addStretch()
         columns.addWidget(left_card, stretch=1)
 
-        # Right Card: Synthetic Data Size & Algorithm Params
-        right_card = self._create_card("Synthetic Data & Algorithm Parameters", ACCENT_PURPLE)
+        # Right Card: Data & Algorithm Params
+        right_card = self._create_card("Dataset & Algorithm Parameters", ACCENT_PURPLE)
         right_form = QFormLayout()
         right_form.setSpacing(12)
 
+        # Dataset Source (K-Means only)
+        self.source_label = QLabel("Dataset Source:")
+        self.source_combo = QComboBox()
+        self.source_combo.addItems(["Generate Synthetic Dataset", "Upload CSV File"])
+        self.source_combo.currentIndexChanged.connect(self._on_source_changed)
+        right_form.addRow(self.source_label, self.source_combo)
+
+        # Upload CSV row (K-Means only)
+        self.file_label = QLabel("CSV File Path:")
+        self.file_container = QWidget()
+        self.file_container.setStyleSheet("background-color: transparent;")
+        file_row = QHBoxLayout(self.file_container)
+        file_row.setContentsMargins(0, 0, 0, 0)
+        file_row.setSpacing(8)
+        self.file_edit = QLineEdit()
+        self.file_edit.setPlaceholderText("No CSV file selected...")
+        self.file_edit.setReadOnly(True)
+        self.file_edit.setEnabled(False)
+        self.browse_btn = QPushButton("Upload CSV")
+        self.browse_btn.setEnabled(False)
+        self.browse_btn.clicked.connect(self._browse_csv)
+        file_row.addWidget(self.file_edit, stretch=1)
+        file_row.addWidget(self.browse_btn)
+        right_form.addRow(self.file_label, self.file_container)
+
+        # Dataset Size / Simulations Count
         self.size_label = QLabel("Dataset Size (Points):")
         self.size_combo = QComboBox()
         self.size_combo.setEditable(True)
@@ -251,12 +280,21 @@ class ConfigScreen(QWidget):
 
     def set_algorithm(self, algo_key: str) -> None:
         self._algo_key = algo_key
-        if algo_key == "monte_carlo":
+        is_kmeans = algo_key != "monte_carlo"
+
+        # Show CSV upload controls ONLY for K-Means
+        self.source_label.setVisible(is_kmeans)
+        self.source_combo.setVisible(is_kmeans)
+        self.file_label.setVisible(is_kmeans)
+        self.file_container.setVisible(is_kmeans)
+
+        if not is_kmeans:
             self.algo_badge.setText("Selected Algorithm: Monte Carlo Simulation")
             self.size_label.setText("Simulations Count:")
             self.params_stack.setCurrentIndex(1)
             self.size_combo.clear()
             self.size_combo.addItems(["100000", "1000000", "10000000"])
+            self.size_combo.setEnabled(True)
         else:
             self._algo_key = "kmeans"
             self.algo_badge.setText("Selected Algorithm: K-Means Clustering")
@@ -264,6 +302,21 @@ class ConfigScreen(QWidget):
             self.params_stack.setCurrentIndex(0)
             self.size_combo.clear()
             self.size_combo.addItems(["10000", "100000", "1000000"])
+            self._on_source_changed(self.source_combo.currentIndex())
+
+    def _on_source_changed(self, index: int) -> None:
+        is_upload = (self._algo_key == "kmeans") and (index == 1)
+        self.file_edit.setEnabled(is_upload)
+        self.browse_btn.setEnabled(is_upload)
+        self.size_combo.setEnabled(not is_upload)
+        self.dims_spin.setEnabled(not is_upload)
+
+    def _browse_csv(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select Dataset CSV", "", "CSV Files (*.csv *.csv.gz);;All Files (*)"
+        )
+        if path:
+            self.file_edit.setText(path)
 
     def _on_mode_changed(self, mode: str) -> None:
         is_seq = mode == "sequential"
@@ -285,6 +338,17 @@ class ConfigScreen(QWidget):
 
         params: dict = {}
         if self._algo_key == "kmeans":
+            if self.source_combo.currentIndex() == 1:
+                csv_path = self.file_edit.text().strip()
+                if not csv_path or not os.path.isfile(csv_path):
+                    QMessageBox.warning(
+                        self,
+                        "CSV File Required",
+                        "Please click 'Upload CSV' to select a valid dataset file before starting.",
+                    )
+                    return
+                params["dataset_path"] = csv_path
+
             params.update({
                 "k": self.k_spin.value(),
                 "dims": self.dims_spin.value(),
