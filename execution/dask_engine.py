@@ -5,6 +5,10 @@ from dask.distributed import Client, LocalCluster, get_worker
 
 from execution.base import Engine, TaskError
 
+#: numpy chunks totalling at least this many bytes are sent to the workers once
+#: and reused by later map() calls on the same chunk objects (see _worker_chunks).
+CHUNK_CACHE_MIN_BYTES = 1_000_000
+
 
 def _timed_task(fn, chunk, **shared):
     """Runs on a Dask worker: calls fn and also reports how long it took and
@@ -37,6 +41,7 @@ class DaskEngine(Engine):
         self.scheduling = scheduling
         self.cluster = None
         self.client = None
+        self._chunk_cache = None  # (ids of the chunks, the chunks, their futures)
 
     # ---------- lifecycle ----------
     def start(self):
@@ -49,6 +54,7 @@ class DaskEngine(Engine):
         return self
 
     def stop(self):
+        self._chunk_cache = None
         if self.client is not None:
             self.client.close()
             self.cluster.close()
@@ -69,6 +75,30 @@ class DaskEngine(Engine):
         return self.client.dashboard_link if self.client else None
 
     # ---------- main API ----------
+    def _worker_chunks(self, chunks):
+        """What to submit as the chunk argument of every task.
+
+        Iterative algorithms (K-Means) call map() once per iteration with the SAME
+        big numpy chunks. Sending them again each time costs more than the
+        computation, so large numpy chunks are scattered to the workers once and the
+        tasks receive futures. The reuse only happens when every chunk is the very
+        same object as in the previous call; chunks must not be changed in place
+        between calls. Anything else (small chunks, non-numpy chunks such as the
+        Monte Carlo descriptors) is passed through untouched.
+        """
+        big = bool(chunks) and all(isinstance(c, np.ndarray) for c in chunks) \
+            and sum(c.nbytes for c in chunks) >= CHUNK_CACHE_MIN_BYTES
+        if not big:
+            self._chunk_cache = None
+            return chunks
+        key = tuple(id(c) for c in chunks)
+        cache = self._chunk_cache
+        if cache is not None and cache[0] == key and all(f.status == "finished" for f in cache[2]):
+            return cache[2]
+        futures = self.client.scatter(chunks, hash=False)
+        self._chunk_cache = (key, chunks, futures)  # keeping `chunks` keeps the ids valid
+        return futures
+
     def map(self, fn, chunks, retries=0, **shared):
         """
         Run fn(chunk, **shared) for every chunk on the workers.
@@ -100,8 +130,9 @@ class DaskEngine(Engine):
                     pinned[i] = address
 
         start = time.perf_counter()
+        submitted = self._worker_chunks(chunks)  # inside the timing: the first call pays for the transfer
         futures = []
-        for chunk, address in zip(chunks, pinned):
+        for chunk, address in zip(submitted, pinned):
             extra = {} if address is None else {"workers": [address], "allow_other_workers": False}
             futures.append(
                 self.client.submit(_timed_task, fn, chunk, retries=retries, pure=False,
